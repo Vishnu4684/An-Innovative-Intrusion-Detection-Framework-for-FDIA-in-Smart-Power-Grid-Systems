@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<!--
+  attack_dashboard.html
+  =====================
+  FDIA Attacker Interface — separate from the main defender dashboard.
+
+  HOW TO USE FROM A SECOND DEVICE
+  ─────────────────────────────────
+  1. Start the Flask server on the primary device:
+       python app.py
+     Flask binds to 0.0.0.0:5000, so it accepts connections from the LAN.
+
+  2. Find the primary device's LAN IP:
+       Windows: ipconfig  →  IPv4 Address (e.g. 192.168.1.42)
+       Linux  : ip addr   →  inet line on your WiFi adapter
+
+  3. Open this file from the second device (attacker):
+       Option A (recommended): open via the Flask server so the SERVER IP
+         auto-populates in the navbar:
+           http://192.168.1.42:5000/attack
+         (Flask serves this file at the /attack route — see app.py)
+
+       Option B: open the .html file directly in a browser, then
+         manually type the server IP (192.168.1.42) in the SERVER IP box.
+
+  4. Both devices must be on the same WiFi network.
+
+  FLOW: Attacker Device → Attack UI → POST /api/sensor-data
+        → FDIA Detection Model → Defender Dashboard (live update)
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>FDIA Attack Console — Smart Grid</title>
+
+  <!-- Google Fonts — VT323 (retro CRT) + Share Tech Mono -->
+  <link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&family=Exo+2:wght@300;400;600;800&display=swap" rel="stylesheet"/>
+  <!-- Font Awesome icons -->
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet"/>
+  <!-- Attacker stylesheet (standalone — does NOT depend on dashboard.css) -->
+  <link href="/static/attack_dashboard.css" rel="stylesheet"/>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════════════════════════
+     NAVBAR
+═══════════════════════════════════════════════════════════ -->
+<nav class="atk-navbar">
+
+  <!-- Brand -->
+  <div class="atk-brand">
+    <div class="atk-skull">💀</div>
+    <div>
+      <div class="atk-brand-text">FDIA ATTACK CONSOLE</div>
+      <div class="atk-brand-sub">SMART GRID PENETRATION TEST INTERFACE</div>
+    </div>
+  </div>
+
+  <!-- Right controls -->
+  <div class="atk-nav-right">
+
+    <!-- Server IP configuration ─────────────────────────────────────
+         This IP points to the primary device running Flask (app.py).
+         Change this to the LAN IP of the machine running the server.
+         Example: 192.168.1.42
+    ─────────────────────────────────────────────────────────────── -->
+    <div class="atk-server-config">
+      <label for="serverIp">TARGET SERVER IP</label>
+      <input type="text" id="serverIp" placeholder="192.168.x.x"
+             value="127.0.0.1" spellcheck="false"/>
+      <button class="btn-ping" id="btnPing" onclick="pingServer()">TEST CONNECTION</button>
+    </div>
+
+    <!-- Connection status indicator -->
+    <div class="atk-status-pill">
+      <span class="atk-dot" id="statusDot"></span>
+      <span id="statusLabel">IDLE</span>
+    </div>
+
+    <!-- Live clock -->
+    <div class="atk-clock" id="atkClock">----/--/-- --:--:--</div>
+  </div>
+</nav>
+
+
+<!-- ═══════════════════════════════════════════════════════════
+     MAIN CONTAINER
+═══════════════════════════════════════════════════════════ -->
+<div class="atk-container">
+
+  <!-- ── SUMMARY STATS ROW ──────────────────────────────── -->
+  <div class="atk-stats-row">
+    <div class="atk-stat-card">
+      <div class="atk-stat-num" id="statTotal">0</div>
+      <div class="atk-stat-label">ATTACKS LAUNCHED</div>
+    </div>
+    <div class="atk-stat-card">
+      <div class="atk-stat-num" id="statDetected">0</div>
+      <div class="atk-stat-label">DETECTED BY SYSTEM</div>
+    </div>
+    <div class="atk-stat-card">
+      <div class="atk-stat-num amber" id="statBlocked">0</div>
+      <div class="atk-stat-label">METER BLOCKED</div>
+    </div>
+    <div class="atk-stat-card">
+      <div class="atk-stat-num dimmed" id="statFailed">0</div>
+      <div class="atk-stat-label">SEND FAILURES</div>
+    </div>
+  </div>
+
+  <!-- ── TWO-COLUMN LAYOUT ─────────────────────────────── -->
+  <div class="atk-layout">
+
+    <!-- LEFT: Attack panels ──────────────────────────────── -->
+    <div>
+
+      <!-- ATTACK TYPE SELECTOR TABS -->
+      <div class="atk-tabs">
+        <button class="atk-tab active" data-target="pane-voltage">
+          <span class="atk-tab-icon">⚡</span> VOLTAGE MANIP
+        </button>
+        <button class="atk-tab" data-target="pane-power">
+          <span class="atk-tab-icon">💥</span> POWER INJECT
+        </button>
+        <button class="atk-tab" data-target="pane-scaling">
+          <span class="atk-tab-icon">📉</span> SCALING
+        </button>
+        <button class="atk-tab" data-target="pane-replay">
+          <span class="atk-tab-icon">🔁</span> REPLAY
+        </button>
+        <button class="atk-tab" data-target="pane-noise">
+          <span class="atk-tab-icon">📡</span> NOISE
+        </button>
+        <button class="atk-tab" data-target="pane-load">
+          <span class="atk-tab-icon">🏭</span> LOAD MANIP
+        </button>
+      </div>
+
+      <!-- ATTACK FORMS PANEL -->
+      <div class="atk-panel">
+        <div class="atk-panel-header">
+          <span class="ph-icon">🎯</span>
+          ATTACK CONFIGURATION
+          <span class="ph-badge">LIVE</span>
+        </div>
+        <div class="atk-panel-body">
+
+          <!-- ═══ PANE 1: VOLTAGE MANIPULATION ═══════════════ -->
+          <div class="attack-pane active" id="pane-voltage">
+            <div class="atk-pane-desc">
+              <strong>Voltage Manipulation Attack</strong> — Sends an abnormal voltage
+              reading while keeping current and frequency plausible.
+              The power-error (<code>|P − V×I|</code>) becomes large when the
+              reported voltage deviates significantly, triggering the CNN-LSTM detector.
+            </div>
+
+            <div class="atk-form-grid triple">
+              <div class="atk-field">
+                <label for="vm-device">DEVICE ID</label>
+                <input type="text" id="vm-device" placeholder="METER-01" value="METER-01"/>
+              </div>
+              <div class="atk-field">
+                <label for="vm-voltage">VOLTAGE (V) — attack value</label>
+                <input type="number" id="vm-voltage" placeholder="e.g. 140" value="140" min="0" max="400"/>
+                <span class="atk-field-hint">Nominal: 230 V. Try 120–180 to trigger detection.</span>
+              </div>
+              <div class="atk-field">
+                <label for="vm-current">CURRENT (A)</label>
+                <input type="number" id="vm-current" placeholder="15" value="15" step="0.1"/>
+              </div>
+            </div>
+            <div class="atk-form-grid single mb-2">
+              <div class="atk-field">
+                <label for="vm-frequency">FREQUENCY (Hz)</label>
+                <input type="number" id="vm-frequency" placeholder="50" value="50" step="0.1" min="45" max="55"/>
+              </div>
+            </div>
+
+            <div class="atk-btn-row">
+              <button class="atk-btn atk-btn-fire"
+                      onclick="launchVoltageAttack(this)">
+                <i class="fas fa-bolt"></i> SEND VOLTAGE ATTACK
+              </button>
+            </div>
+          </div>
+
+          <!-- ═══ PANE 2: POWER INJECTION ══════════════════════ -->
+          <div class="attack-pane" id="pane-power">
+            <div class="atk-pane-desc">
+              <strong>Power Injection Attack</strong> — Reports a falsely <em>low</em>
+              power value while keeping voltage and current at nominal levels.
+              This creates an enormous <code>power_error = |reported_power − V×I|</code>
+              which is the strongest single-feature indicator of theft in this model.
+            </div>
+
+            <div class="atk-form-grid triple">
+              <div class="atk-field">
+                <label for="pi-device">DEVICE ID</label>
+                <input type="text" id="pi-device" placeholder="METER-02" value="METER-02"/>
+              </div>
+              <div class="atk-field">
+                <label for="pi-power">REPORTED POWER (W) — falsified</label>
+                <input type="number" id="pi-power" placeholder="e.g. 500" value="500" min="10"/>
+                <span class="atk-field-hint">Actual V×I ≈ 3450 W. Report 300–1000 W to create theft gap.</span>
+              </div>
+              <div class="atk-field">
+                <label for="pi-voltage">VOLTAGE (V)</label>
+                <input type="number" id="pi-voltage" placeholder="230" value="230" step="0.5"/>
+              </div>
+            </div>
+            <div class="atk-form-grid single mb-2">
+              <div class="atk-field">
+                <label for="pi-current">CURRENT (A)</label>
+                <input type="number" id="pi-current" placeholder="15" value="15" step="0.1"/>
+              </div>
+            </div>
+
+            <div class="atk-btn-row">
+              <button class="atk-btn atk-btn-fire"
+                      onclick="launchPowerInjection(this)">
+                <i class="fas fa-skull-crossbones"></i> LAUNCH POWER INJECTION
+              </button>
+            </div>
+          </div>
+
+          <!-- ═══ PANE 3: SCALING ATTACK ════════════════════════ -->
+          <div class="attack-pane" id="pane-scaling">
+            <div class="atk-pane-desc">
+              <strong>Scaling Attack</strong> — Multiplies all sensor values by a
+              factor less than 1.0, making the meter appear to draw a fraction of its
+              true load.  A factor of 0.5 means the meter reports 50% of real consumption.
+            </div>
+
+            <div class="atk-form-grid mb-2">
+              <div class="atk-field">
+                <label for="sa-device">DEVICE ID</label>
+                <input type="text" id="sa-device" placeholder="METER-03" value="METER-03"/>
+              </div>
+              <div class="atk-field">
+                <label>SCALING FACTOR — <span id="sa-factor-val">0.50</span></label>
+                <div class="range-row">
+                  <input type="range" id="sa-factor" min="0.1" max="0.9" step="0.05"
+                         value="0.5" data-display="sa-factor-val"/>
+                  <span class="range-val" id="sa-factor-val2"></span>
+                </div>
+                <span class="atk-field-hint">
+                  0.1 = 10% of nominal (very obvious)  |  0.8 = 80% (subtle)
+                </span>
+              </div>
+            </div>
+
+            <div class="atk-btn-row">
+              <button class="atk-btn atk-btn-fire"
+                      onclick="launchScalingAttack(this)">
+                <i class="fas fa-compress-arrows-alt"></i> APPLY SCALING ATTACK
+              </button>
+            </div>
+          </div>
+
+          <!-- ═══ PANE 4: REPLAY ATTACK ══════════════════════════ -->
+          <div class="attack-pane" id="pane-replay">
+            <div class="atk-pane-desc">
+              <strong>Replay Attack</strong> — Re-sends the most recently captured
+              reading with a fresh timestamp.  This attempts to mask an ongoing
+              attack by flooding the server with previously-seen normal data.
+              The first replay uses a synthesised nominal reading; subsequent ones
+              replay whatever the last successful POST was.
+            </div>
+
+            <!-- Live preview of the cached reading -->
+            <div class="replay-preview" id="replayPreview">
+              <strong>Last captured reading:</strong><br/>
+              No reading captured yet. First replay will use nominal values.
+            </div>
+
+            <div class="atk-form-grid single mb-2">
+              <div class="atk-field">
+                <label for="ra-device">DEVICE ID</label>
+                <input type="text" id="ra-device" placeholder="METER-04" value="METER-04"/>
+              </div>
+            </div>
+
+            <div class="atk-btn-row">
+              <button class="atk-btn atk-btn-fire"
+                      onclick="launchReplayAttack(this)">
+                <i class="fas fa-redo"></i> REPLAY PREVIOUS DATA
+              </button>
+            </div>
+          </div>
+
+          <!-- ═══ PANE 5: RANDOM NOISE ═══════════════════════════ -->
+          <div class="attack-pane" id="pane-noise">
+            <div class="atk-pane-desc">
+              <strong>Random Noise Injection</strong> — Applies Gaussian noise to all
+              sensor readings.  Low noise (1–20) is subtle and may evade detection;
+              high noise (60–100) creates obvious anomalies across all features.
+            </div>
+
+            <div class="atk-form-grid mb-2">
+              <div class="atk-field">
+                <label for="rn-device">DEVICE ID</label>
+                <input type="text" id="rn-device" placeholder="METER-05" value="METER-05"/>
+              </div>
+              <div class="atk-field">
+                <label>NOISE LEVEL — <span id="rn-noise-val">30</span> / 100</label>
+                <div class="range-row">
+                  <input type="range" id="rn-noise" min="1" max="100" step="1"
+                         value="30" data-display="rn-noise-val"/>
+                  <span class="range-val" id="rn-noise-val2"></span>
+                </div>
+                <span class="atk-field-hint">
+                  σ = noise_level% of nominal value per feature
+                </span>
+              </div>
+            </div>
+
+            <div class="atk-btn-row">
+              <button class="atk-btn atk-btn-fire"
+                      onclick="launchNoiseAttack(this)">
+                <i class="fas fa-random"></i> INJECT RANDOM NOISE
+              </button>
+            </div>
+          </div>
+
+          <!-- ═══ PANE 6: LOAD MANIPULATION ═════════════════════ -->
+          <div class="attack-pane" id="pane-load">
+            <div class="atk-pane-desc">
+              <strong>Load Manipulation Attack</strong> — Reports a constant fake load
+              value regardless of actual power consumption. Voltage and current are kept
+              at nominal levels so the power_error = |fake_load − V×I| is very large,
+              typically triggering a CRITICAL severity alert.
+            </div>
+
+            <div class="atk-form-grid mb-2">
+              <div class="atk-field">
+                <label for="lm-device">DEVICE ID</label>
+                <input type="text" id="lm-device" placeholder="METER-06" value="METER-06"/>
+              </div>
+              <div class="atk-field">
+                <label for="lm-load">FAKE LOAD VALUE (W)</label>
+                <input type="number" id="lm-load" placeholder="e.g. 800" value="800" min="10"/>
+                <span class="atk-field-hint">
+                  Real load at 230V / 15A ≈ 3450 W. Report 200–1200 W to simulate theft.
+                </span>
+              </div>
+            </div>
+
+            <div class="atk-btn-row">
+              <button class="atk-btn atk-btn-fire"
+                      onclick="launchLoadAttack(this)">
+                <i class="fas fa-industry"></i> EXECUTE LOAD ATTACK
+              </button>
+            </div>
+          </div>
+
+        </div><!-- /panel-body -->
+      </div><!-- /panel -->
+
+      <!-- ── INFO: NETWORK SETUP ──────────────────────────── -->
+      <div class="atk-panel mt-2" style="margin-top:18px;">
+        <div class="atk-panel-header">
+          <span class="ph-icon">🌐</span> NETWORK SETUP
+        <!-- </div>
+        <div class="atk-panel-body" style="font-size:11px;color:var(--text-dim);line-height:2;">
+          <strong style="color:var(--mono)">Primary device (defender)</strong><br/>
+          &nbsp;Run: <code style="background:#1a0008;color:var(--mono);padding:1px 6px;border-radius:2px;">python app.py</code>
+          &nbsp;→ Flask listens on <code style="background:#1a0008;color:var(--mono);padding:1px 6px;border-radius:2px;">0.0.0.0:5000</code><br/>
+          &nbsp;Find IP: <code style="background:#1a0008;color:var(--mono);padding:1px 6px;border-radius:2px;">ipconfig</code> (Windows) /
+                        <code style="background:#1a0008;color:var(--mono);padding:1px 6px;border-radius:2px;">ip addr</code> (Linux)<br/>
+          <br/>
+          <strong style="color:var(--mono)">Attacker device</strong><br/>
+          &nbsp;Open browser → <code style="background:#1a0008;color:var(--mono);padding:1px 6px;border-radius:2px;">http://&lt;SERVER_IP&gt;:5000/attack</code><br/>
+          &nbsp;Or open <code style="background:#1a0008;color:var(--mono);padding:1px 6px;border-radius:2px;">attack_dashboard.html</code>
+          directly and set the SERVER IP in the navbar.<br/>
+          <br/>
+          <strong style="color:var(--mono)">Attack flow</strong><br/>
+          &nbsp;Attacker UI → <code style="background:#1a0008;color:var(--mono);padding:1px 6px;border-radius:2px;">POST /api/sensor-data</code>
+          → CNN-LSTM model → Defender dashboard update (real-time)
+        </div> -->
+      </div>
+
+    </div><!-- /left column -->
+
+    <!-- RIGHT: Live Attack Log ──────────────────────────── -->
+    <div>
+      <div class="atk-panel">
+        <div class="atk-panel-header">
+          <span class="ph-icon">📋</span>
+          LIVE ATTACK LOG
+          <span class="ph-badge" id="logCount">0</span>
+        </div>
+
+        <!-- Log entries -->
+        <div class="log-wrap" id="logWrap">
+          <div class="log-empty">
+            <div class="log-empty-icon">📡</div>
+            <div>No attacks launched yet.</div>
+            <div class="text-dim">Select an attack type and press Fire.</div>
+          </div>
+        </div>
+
+        <!-- Log controls -->
+        <div class="log-controls">
+          <div class="log-count">
+            ENTRIES: <span id="logCountBottom">0</span>
+          </div>
+          <button class="btn-clear-log" onclick="clearLog()">
+            <i class="fas fa-trash-alt"></i> CLEAR LOG
+          </button>
+        </div>
+      </div>
+    </div><!-- /right column -->
+
+  </div><!-- /layout -->
+</div><!-- /container -->
+
+
+<!-- FOOTER -->
+<footer class="atk-footer">
+  <span>
+    💀 FDIA Attack Console — Smart Grid Research Tool
+    &nbsp;|&nbsp; Target API: <code id="footerUrl">http://127.0.0.1:5000/api/sensor-data</code>
+  </span>
+  <span>
+    For academic / research use only. Do not use on production infrastructure.
+  </span>
+</footer>
+
+
+<script src="/static/attack_dashboard.js"></script>
+<script>
+  // Update footer URL whenever the server IP input changes
+  document.getElementById("serverIp").addEventListener("input", function() {
+    const ip   = this.value.trim() || "127.0.0.1";
+    const base = ip.startsWith("http") ? ip : `http://${ip}:5000`;
+    const el   = document.getElementById("footerUrl");
+    if (el) el.textContent = `${base}/api/sensor-data`;
+  });
+</script>
+
+</body>
+</html>

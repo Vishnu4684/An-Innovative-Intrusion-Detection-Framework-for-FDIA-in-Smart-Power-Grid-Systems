@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Energy Theft FDIA Detection — Live Monitoring</title>
+
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Exo+2:wght@300;400;600;800&display=swap" rel="stylesheet"/>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet"/>
+  <link href="/static/css/dashboard.css" rel="stylesheet"/>
+</head>
+<body>
+
+<!-- ══════════════════════════════════════════════════════
+     NAVBAR
+══════════════════════════════════════════════════════ -->
+<nav class="navbar navbar-dark sticky-top px-4 py-2">
+  <div class="d-flex align-items-center gap-3">
+    <div class="nav-icon-pulse"></div>
+    <span class="navbar-brand mb-0">
+      <span class="brand-accent">⚡</span>
+      ENERGY THEFT FDIA DETECTION — LIVE MONITORING
+    </span>
+  </div>
+  <div class="d-flex align-items-center gap-4">
+    <div class="poll-badge">
+      <span class="poll-dot"></span> AUTO REFRESH 1s
+    </div>
+    <div class="status-badge" id="systemStatus">
+      <span class="status-dot status-ok"></span> SYSTEM ONLINE
+    </div>
+    <!-- Full date + time clock -->
+    <div class="nav-time" id="navClock">----/--/-- --:--:--</div>
+  </div>
+</nav>
+
+<!-- ══════════════════════════════════════════════════════
+     FDIA ALERT BANNER  (hidden until attack detected)
+══════════════════════════════════════════════════════ -->
+<div id="alertBox" class="alert-fdia d-none mx-4 mt-3">
+  <div class="alert-fdia-inner">
+    <div class="alert-icon"><i class="fas fa-radiation"></i></div>
+    <div class="alert-content">
+      <div class="alert-title" id="alertTitle">⚡ ENERGY THEFT DETECTED</div>
+      <div class="alert-sub"   id="alertSub">Initializing mitigation protocols…</div>
+    </div>
+    <!-- Countdown: CLEARS IN Xs -->
+    <div class="alert-timer-wrap">
+      <div class="alert-timer-label">CLEARS IN</div>
+      <div class="alert-timer-val" id="alertTimer">30s</div>
+    </div>
+    <div class="alert-conf">
+      <div class="conf-label">CONFIDENCE</div>
+      <div class="conf-val" id="alertConf">--</div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     MAIN LAYOUT
+══════════════════════════════════════════════════════ -->
+<div class="container-fluid px-4 py-3">
+
+  <!-- ROW 1: Grid Status | Detection Result | Live Ticker | Blocked Meters -->
+  <div class="row g-3 mb-3">
+
+    <!-- Grid Status + Model Metrics -->
+    <div class="col-xl-3 col-lg-6">
+      <div class="panel h-100">
+        <div class="panel-header">
+          <i class="fas fa-broadcast-tower"></i> GRID STATUS
+          <span class="panel-badge">LIVE</span>
+        </div>
+        <div class="panel-body">
+          <div class="stat-grid">
+            <div class="stat-card" id="statTotal">
+              <div class="stat-num">0</div>
+              <div class="stat-label">Total Readings</div>
+            </div>
+            <div class="stat-card stat-normal" id="statNormal">
+              <div class="stat-num">0</div>
+              <div class="stat-label">Normal</div>
+            </div>
+            <div class="stat-card stat-attack clickable-stat" id="statFDIA"
+                 onclick="openAttackedMetersModal()"
+                 title="Click to view all energy theft events">
+              <div class="stat-num">0</div>
+              <div class="stat-label">Theft Detected 🔍</div>
+            </div>
+            <div class="stat-card stat-alert" id="statAlerts">
+              <div class="stat-num">0</div>
+              <div class="stat-label">Active Alerts</div>
+            </div>
+            <div class="stat-card stat-blocked" id="statBlocked">
+              <div class="stat-num">0</div>
+              <div class="stat-label">Blocked Meters</div>
+            </div>
+          </div>
+          <div class="metrics-strip mt-3">
+            <div class="mbar">
+              <span>Accuracy</span>
+              <div class="mbar-track"><div class="mbar-fill" id="mAcc" style="width:0%"></div></div>
+              <span id="mAccVal">--</span>
+            </div>
+            <div class="mbar">
+              <span>Precision</span>
+              <div class="mbar-track"><div class="mbar-fill" id="mPre" style="width:0%"></div></div>
+              <span id="mPreVal">--</span>
+            </div>
+            <div class="mbar">
+              <span>Recall</span>
+              <div class="mbar-track"><div class="mbar-fill" id="mRec" style="width:0%"></div></div>
+              <span id="mRecVal">--</span>
+            </div>
+            <div class="mbar">
+              <span>F1-Score</span>
+              <div class="mbar-track"><div class="mbar-fill mbar-f1" id="mF1" style="width:0%"></div></div>
+              <span id="mF1Val">--</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Detection Result -->
+    <div class="col-xl-3 col-lg-6">
+      <div class="panel h-100" id="resultPanel">
+        <div class="panel-header">
+          <i class="fas fa-shield-alt"></i> DETECTION RESULT
+          <span class="panel-badge">LIVE</span>
+        </div>
+        <div class="panel-body d-flex flex-column justify-content-center align-items-center"
+             id="resultBody">
+          <div class="result-placeholder">
+            <i class="fas fa-satellite-dish fa-3x mb-3"></i>
+            <p>Awaiting first reading…</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Ticker — full timestamps -->
+    <div class="col-xl-3 col-lg-6">
+      <div class="panel h-100">
+        <div class="panel-header">
+          <i class="fas fa-rss"></i> LATEST READINGS
+          <span class="panel-badge">LIVE</span>
+        </div>
+        <div class="panel-body p-0">
+          <div class="table-responsive">
+            <table class="table table-dark table-hover grid-table mb-0" style="font-size:11px;">
+              <thead>
+                <tr>
+                  <th>TIMESTAMP</th><th>METER</th>
+                  <th>P(W)</th><th>ERR</th><th>STATUS</th>
+                </tr>
+              </thead>
+              <tbody id="tickerBody">
+                <tr><td colspan="5" class="text-center py-3 text-muted">Waiting…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Blocked Meters panel — full timestamps -->
+    <div class="col-xl-3 col-lg-6">
+      <div class="panel h-100">
+        <div class="panel-header">
+          <i class="fas fa-ban"></i> BLOCKED METERS
+          <span class="panel-badge" id="blockedCount"
+                style="background:var(--danger);color:#fff;">0</span>
+        </div>
+        <div class="panel-body p-0">
+          <div class="table-responsive" style="max-height:260px;overflow-y:auto;">
+            <table class="table table-dark table-hover grid-table mb-0" style="font-size:11px;">
+              <thead>
+                <tr><th>METER</th><th>BLOCKED AT</th><th>REASON</th></tr>
+              </thead>
+              <tbody id="blockedBody">
+                <tr><td colspan="3" class="text-center py-3 text-muted">No blocked meters.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /ROW 1 -->
+
+  <!-- ROW 2: Voltage chart | Power chart — 200-point buffer -->
+  <div class="row g-3 mb-3">
+    <div class="col-xl-6">
+      <div class="panel">
+        <div class="panel-header">
+          <i class="fas fa-chart-line"></i> VOLTAGE vs TIME
+          <span class="panel-badge">LIVE</span>
+          <span class="chart-window-badge ms-2" id="voltageWindowBadge">0 / 200 pts</span>
+        </div>
+        <div class="panel-body">
+          <canvas id="voltageChart" height="130"></canvas>
+        </div>
+      </div>
+    </div>
+    <div class="col-xl-6">
+      <div class="panel">
+        <div class="panel-header">
+          <i class="fas fa-bolt"></i> POWER vs TIME
+          <span class="panel-badge">LIVE</span>
+          <span class="chart-window-badge ms-2" id="powerWindowBadge">0 / 200 pts</span>
+        </div>
+        <div class="panel-body">
+          <canvas id="powerChart" height="130"></canvas>
+        </div>
+      </div>
+    </div>
+  </div><!-- /ROW 2 -->
+
+  <!-- ROW 3: XAI | Confusion Matrix | Mitigation — 30 s countdown -->
+  <div class="row g-3 mb-3">
+    <div class="col-xl-4 col-lg-6">
+      <div class="panel h-100">
+        <div class="panel-header">
+          <i class="fas fa-brain"></i> EXPLAINABLE AI
+          <span class="panel-badge">LIVE</span>
+        </div>
+        <div class="panel-body" id="xaiPanel">
+          <div class="xai-placeholder">
+            <i class="fas fa-atom fa-2x mb-2"></i>
+            <p>Feature contributions update automatically</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-xl-4 col-lg-6">
+      <div class="panel h-100">
+        <div class="panel-header">
+          <i class="fas fa-th"></i> CONFUSION MATRIX
+        </div>
+        <div class="panel-body d-flex flex-column align-items-center justify-content-center">
+          <canvas id="confMatrixChart" width="220" height="220"></canvas>
+          <div class="cm-legend mt-2">
+            <span class="cm-tn">TN</span>
+            <span class="cm-fp">FP</span>
+            <span class="cm-fn">FN</span>
+            <span class="cm-tp">TP</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mitigation — 30 s countdown badge -->
+    <div class="col-xl-4 col-lg-12">
+      <div class="panel h-100">
+        <div class="panel-header">
+          <i class="fas fa-tools"></i> MITIGATION ACTIONS
+          <span class="panel-badge" id="mitBadge" style="display:none">ACTIVE</span>
+          <span class="mit-countdown d-none" id="mitCountdown">30s</span>
+        </div>
+        <div class="panel-body" id="mitigationPanel">
+          <div class="mitigation-placeholder">
+            <i class="fas fa-shield-check fa-2x mb-2"></i>
+            <p>No active threats. System secure.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div><!-- /ROW 3 -->
+
+  <!-- ROW 4: Full readings table | System logs — full timestamps -->
+  <div class="row g-3 mb-3">
+    <div class="col-xl-7">
+      <div class="panel">
+        <div class="panel-header">
+          <i class="fas fa-table"></i> LIVE SENSOR READINGS
+          <span class="panel-badge ms-2">LIVE</span>
+        </div>
+        <div class="panel-body p-0">
+          <div class="table-responsive" style="max-height:280px;overflow-y:auto;">
+            <table class="table table-dark table-hover grid-table mb-0">
+              <thead>
+                <tr>
+                  <th>TIMESTAMP</th><th>METER</th>
+                  <th>VOLTAGE</th><th>CURRENT</th>
+                  <th>POWER</th><th>FREQ</th>
+                  <th>PWR ERR</th><th>STATUS</th><th>CONF%</th>
+                </tr>
+              </thead>
+              <tbody id="readingsBody">
+                <tr><td colspan="9" class="text-center py-4 text-muted">Initialising…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-xl-5">
+      <div class="panel">
+        <div class="panel-header">
+          <i class="fas fa-terminal"></i> SYSTEM LOGS
+          <span class="panel-badge ms-2">LIVE</span>
+        </div>
+        <div class="panel-body p-0">
+          <div class="log-terminal" id="logTerminal">
+            <div class="log-line">
+              <span class="log-info">[INFO]</span> Dashboard initialised.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div><!-- /ROW 4 -->
+
+  <!-- ROW 5: Device Status Table — Active / Blocked / Suspicious -->
+  <div class="row g-3 mb-3">
+    <div class="col-12">
+      <div class="panel">
+        <div class="panel-header">
+          <i class="fas fa-network-wired"></i> DEVICE STATUS TABLE
+          <span class="panel-badge ms-2">LIVE</span>
+          <span class="device-count-badge" id="deviceCount">0 devices</span>
+        </div>
+        <div class="panel-body p-0">
+          <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
+            <table class="table table-dark table-hover grid-table mb-0">
+              <thead>
+                <tr>
+                  <th>DEVICE ID</th>
+                  <th>STATUS</th>
+                  <th>LAST UPDATE</th>
+                </tr>
+              </thead>
+              <tbody id="deviceStatusBody">
+                <tr><td colspan="3" class="text-center py-4 text-muted">Loading device status…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div><!-- /ROW 5 -->
+
+  <!-- ROW 6: Export Data — Attack Logs CSV + Sensor Data CSV -->
+  <div class="row g-3 mb-3">
+    <div class="col-12">
+      <div class="panel">
+        <div class="panel-header">
+          <i class="fas fa-download"></i> EXPORT DATA
+        </div>
+        <div class="panel-body">
+          <div class="export-section">
+            <div class="export-info">
+              <span class="export-info-text">
+                <i class="fas fa-info-circle" style="color:var(--accent)"></i>
+                &nbsp;Download system data as CSV for offline analysis and compliance auditing.
+                Files are generated on demand from the live database.
+              </span>
+            </div>
+            <div class="export-buttons">
+              <button class="btn-export btn-export-attack" onclick="exportCSV('attack_logs')">
+                <i class="fas fa-skull-crossbones"></i>
+                <span class="btn-export-title">Export Attack Logs</span>
+                <span class="btn-export-sub">Timestamp · Device ID · Attack Type · Confidence · Mitigation</span>
+              </button>
+              <button class="btn-export btn-export-sensor" onclick="exportCSV('sensor_data')">
+                <i class="fas fa-database"></i>
+                <span class="btn-export-title">Export Sensor Data</span>
+                <span class="btn-export-sub">Timestamp · Voltage · Current · Power · Device ID · Status</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div><!-- /ROW 6 -->
+
+  <!-- FDIA injection hint bar -->
+  <div class="inject-hint mt-1 mb-3">
+    <i class="fas fa-info-circle"></i>
+    To simulate <strong style="color:var(--danger)">energy theft</strong>,
+    POST under-reported power values to
+    <code>http://127.0.0.1:5000/api/manual_fdia</code>.
+    Example (meter reports 2000 W; actual load is ~3450 W):
+    <br/>
+    <code>curl -X POST http://127.0.0.1:5000/api/manual_fdia
+      -H "Content-Type: application/json"
+      -d '{"voltage":230,"current":15,"power":2000,"frequency":50.0,"meter_id":"METER-03"}'</code>
+    <br/>
+    The dashboard detects and blocks the meter within 1 second.
+    Click <strong style="color:var(--danger)">Theft Detected 🔍</strong>
+    to view the full attack history.
+  </div>
+
+</div><!-- /container -->
+
+<!-- FOOTER -->
+<footer class="footer-bar">
+  <span>⚡ Energy Theft FDIA Detection | MAMO-Optimised CNN-LSTM | 5-Feature XAI | ROC Threshold</span>
+  <span id="footerStatus">Model: loading…</span>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="/static/js/dashboard.js"></script>
+
+<!-- ══════════════════════════════════════════════════════
+     ATTACKED METERS MODAL
+══════════════════════════════════════════════════════ -->
+<div id="attackedModal" class="modal-overlay d-none"
+     onclick="if(event.target===this)closeAttackedMetersModal()">
+  <div class="modal-box">
+    <div class="modal-header-bar">
+      <span><i class="fas fa-exclamation-triangle"></i> ENERGY THEFT — ATTACK HISTORY</span>
+      <button class="modal-close-btn" onclick="closeAttackedMetersModal()">✕</button>
+    </div>
+    <div class="modal-sub">
+      Auto-refreshes every 1 second &nbsp;|&nbsp; Full timestamps (YYYY-MM-DD HH:MM:SS)
+    </div>
+    <div class="table-responsive" style="max-height:65vh;overflow-y:auto;">
+      <table class="table table-dark table-hover grid-table mb-0">
+        <thead>
+          <tr>
+            <th>TIMESTAMP</th>
+            <th>METER</th>
+            <th>VOLTAGE</th>
+            <th>CURRENT</th>
+            <th style="color:var(--danger)">REPORTED POWER</th>
+            <th>FREQ</th>
+            <th style="color:var(--warning)">PWR ERROR</th>
+            <th>CONFIDENCE</th>
+          </tr>
+        </thead>
+        <tbody id="attackedModalBody">
+          <tr><td colspan="8" class="text-center py-4 text-muted">
+            No theft events recorded yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
